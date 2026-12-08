@@ -105,11 +105,12 @@ track is in [AUDIO.md](AUDIO.md). Start at the [README](../README.md).
   not the screen's, and nothing changes on screen until the daemon answers (#196); following or
   unfollowing a playlist (`fal`/`fdl`) is not implemented yet and comes back as an error. **`--covers
   auto|halfblocks|off`** (default `auto`) controls its covers (#24): an opened album's or
-  playlist's header, an opened artist's own page, and the **Queue** section's own currently
-  playing track show their cover or picture beside their text (the
-  artist's tabs stay full width, under both), at whatever size fits (a third of the panel's
-  height, in steps, so it grows with the terminal; square in pixels; never shown at all if the
-  panel is too small or the item has none),
+  playlist's header and an opened artist's page show artwork beside their text,
+  sized to fit the panel. The current track's cover uses eight rows in the
+  global playback bar when it fits. The expanded bar puts the signal path
+  and its verdict on separate lines, below the playback state, artist, track
+  title, and album title when available. Queue uses its panel for the track list.
+  Artwork is drawn
   through a real graphics protocol (Kitty, Sixel, iTerm2) when the
   terminal has one; `halfblocks` (24-bit colour, `▀`/`▄` characters) only when the
   terminal says it has true colour, so `theme.rs`'s own 16-ANSI-colours rule is never broken by

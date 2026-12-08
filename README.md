@@ -75,6 +75,8 @@ exists for headphones and speakers, and it says plainly that it is not bit-perfe
 **Interface**
 
 - A **TUI** with Home, Queue, Search, Library and Lyrics, vim-style keys throughout.
+  The playback bar shows the current track’s cover beside its playback information when space
+  allows. Queue uses its full panel for the track list.
 - **Album art in the terminal** through a real graphics protocol (Kitty, Sixel, iTerm2),
   with a half-block fallback, and nothing at all rather than something that looks wrong.
 - **The signal path, always visible**: what is playing, through what format, to which
