@@ -3,8 +3,8 @@
 //!
 //! Covers are a resource for drawing, like [`crate::theme::Theme`], not app state: they never go
 //! through [`crate::app::State`], which stays pure and comparable (`Eq`), so a cover that is still
-//! loading, or one that failed, never has to be modelled there. [`wanted`] decides which cover (if
-//! any) the main panel's current header shows; actually drawing one is `view/browse.rs`'s job.
+//! loading, or one that failed, never has to be modelled there. The main panel and playback bar
+//! each have a cache so one can encode a URL at a different size from the other.
 
 use crate::app;
 use crate::browse::Header;
@@ -232,7 +232,7 @@ pub struct Wanted {
     pub cells: Size,
 }
 
-/// Which cover, if any, the main panel's current header, picture or now-playing track wants,
+/// Which cover, if any, the main panel's current header wants,
 /// given its own area. `None` when there is no picker (covers off, or none detected), nothing to
 /// show a cover of, or `header_area` is too small to fit one.
 pub fn wanted(state: &app::State, covers: &Covers, header_area: Rect) -> Option<Wanted> {
@@ -577,7 +577,7 @@ mod tests {
 
     /// The pane `cover_size` is handed for a terminal of `width` x `height`.
     fn pane(width: u16, height: u16) -> Rect {
-        crate::view::content_area(Rect::new(0, 0, width, height))
+        crate::view::content_area(&app::State::default(), Rect::new(0, 0, width, height))
     }
 
     #[test]

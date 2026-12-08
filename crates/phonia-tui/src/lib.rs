@@ -93,15 +93,24 @@ async fn event_loop(
     hangup: &mut Signal,
     terminate: &mut Signal,
 ) -> Result<()> {
-    let mut state = State::default();
-    let mut covers = Covers::new(picker);
+    let image_cell_size = picker.as_ref().map(|picker| {
+        let size = picker.font_size();
+        (size.width, size.height)
+    });
+    let mut state = State {
+        image_cell_size,
+        ..State::default()
+    };
+    let mut covers = ScreenCovers {
+        main: Covers::new(picker.clone()),
+        playback: Covers::new(picker),
+    };
     let size = terminal.size()?;
     app::update(&mut state, Msg::Resize(size.width, size.height));
     let mut events = EventStream::new();
     let (messages, mut from_daemon) = mpsc::unbounded_channel();
     let (requests, requests_rx) = mpsc::unbounded_channel();
-    let (cover_done, mut cover_results) =
-        mpsc::unbounded_channel::<(String, ratatui::layout::Size, Outcome)>();
+    let (cover_done, mut cover_results) = mpsc::unbounded_channel::<CoverResult>();
     let retry = Arc::new(Notify::new());
     // Stops the connection task however the loop ends.
     let _connection = AbortOnDrop(conn::spawn(
@@ -112,7 +121,7 @@ async fn event_loop(
     ));
     let mut tick = tokio::time::interval(TICK);
     paint(terminal, &mut state, &theme, &covers)?;
-    maybe_fetch_cover(&state, &mut covers, terminal.size()?, &cover_done);
+    maybe_fetch_covers(&state, &mut covers, terminal.size()?, &cover_done);
 
     while !state.quit {
         let msg = tokio::select! {
@@ -120,10 +129,13 @@ async fn event_loop(
             _ = terminate.recv() => break,
             _ = tick.tick() => Msg::Tick,
             Some(msg) = from_daemon.recv() => msg,
-            Some((url, cells, outcome)) = cover_results.recv() => {
+            Some((region, url, cells, outcome)) = cover_results.recv() => {
                 // Not an `app::Msg`: covers are a resource for drawing, not app state (see
                 // `covers.rs`), so this redraws directly instead of going through `app::update`.
-                covers.finish(url, cells, outcome);
+                match region {
+                    CoverRegion::Main => &mut covers.main,
+                    CoverRegion::Playback => &mut covers.playback,
+                }.finish(url, cells, outcome);
                 paint(terminal, &mut state, &theme, &covers)?;
                 continue;
             }
@@ -151,7 +163,7 @@ async fn event_loop(
                 }
             }
         }
-        maybe_fetch_cover(&state, &mut covers, terminal.size()?, &cover_done);
+        maybe_fetch_covers(&state, &mut covers, terminal.size()?, &cover_done);
         // Painting is the expensive part: only when something changed.
         if effects.redraw && !state.quit {
             paint(terminal, &mut state, &theme, &covers)?;
@@ -166,48 +178,80 @@ fn paint(
     terminal: &mut ratatui::DefaultTerminal,
     state: &mut State,
     theme: &Theme,
-    covers: &Covers,
+    covers: &ScreenCovers,
 ) -> Result<()> {
     let mut shown = None;
-    terminal.draw(|frame| shown = view::draw(state, theme, covers, frame))?;
+    terminal
+        .draw(|frame| shown = view::draw(state, theme, &covers.main, &covers.playback, frame))?;
     if let Some(scroll) = shown {
         state.remember_scroll(scroll);
     }
     Ok(())
 }
 
-/// Starts fetching the cover the screen now wants, if there is one and it is not already in
-/// flight, ready, or failed. The cover is sized against [`view::content_area`], the very rectangle
-/// every draw path measures: the panel's border is load-bearing, not a rounding error, because
-/// `Image` draws nothing at all, rather than clipping, when the encoded cover is larger than its
-/// area, so one row of disagreement here makes the cover vanish. If the bytes of that image are
-/// already held (a resize), they are encoded again instead of downloaded again.
-fn maybe_fetch_cover(
+struct ScreenCovers {
+    main: Covers,
+    playback: Covers,
+}
+
+enum CoverRegion {
+    Main,
+    Playback,
+}
+
+type CoverResult = (CoverRegion, String, ratatui::layout::Size, Outcome);
+
+/// Both regions resolve their requests from the same geometry used by the renderer.
+fn maybe_fetch_covers(
     state: &State,
-    covers: &mut Covers,
+    covers: &mut ScreenCovers,
     terminal_size: ratatui::layout::Size,
-    done: &mpsc::UnboundedSender<(String, ratatui::layout::Size, Outcome)>,
+    done: &mpsc::UnboundedSender<CoverResult>,
 ) {
     let full = ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
-    let Some(covers::Wanted { url, cells }) =
-        covers::wanted(state, covers, view::content_area(full))
-    else {
+    if !view::fits_screen(full) {
         return;
-    };
+    }
+    if let Some(wanted) = covers::wanted(state, &covers.main, view::content_area(state, full)) {
+        fetch_cover(
+            wanted,
+            CoverRegion::Main,
+            &mut covers.main,
+            &covers.playback,
+            done,
+        );
+    }
+    if let Some(wanted) = view::playback_cover(state, full) {
+        fetch_cover(
+            wanted,
+            CoverRegion::Playback,
+            &mut covers.playback,
+            &covers.main,
+            done,
+        );
+    }
+}
+
+fn fetch_cover(
+    covers::Wanted { url, cells }: covers::Wanted,
+    region: CoverRegion,
+    covers: &mut Covers,
+    other: &Covers,
+    done: &mpsc::UnboundedSender<CoverResult>,
+) {
     let Some(picker) = covers.picker().cloned() else {
         return;
     };
     if !covers.start(&url, cells) {
         return;
     }
-    let held = covers.bytes(&url);
+    let held = covers.bytes(&url).or_else(|| other.bytes(&url));
     let done = done.clone();
     tokio::spawn(async move {
         let outcome = covers::fetch(url.clone(), picker, cells, covers::http_source(), held).await;
-        let _ = done.send((url, cells, outcome));
+        let _ = done.send((region, url, cells, outcome));
     });
 }
-
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
