@@ -3726,7 +3726,7 @@ mod tests {
             .unwrap()
             .item_id = Some(item.id);
         let mut report = a_sink_report(false, phonia_ipc::OutputMode::Shared);
-        report.source = state.status.as_ref().unwrap().spec.clone().unwrap();
+        report.source = state.status.as_ref().unwrap().spec.unwrap();
         report.codec = Some("aptX".into());
         report.lossy = true;
         update(
