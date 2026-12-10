@@ -4220,3 +4220,40 @@ without `S32_LE` keeps the choice it had.
 the existing tests that check the tightest-fit choice on a device without `S32_LE` still pass.
 `cargo test --workspace`, clippy `-D warnings` and fmt are green. A listening test on the iFi with
 the new build is still to be done.
+
+## 2026-12-08 — #249: Move the current track’s cover to the playback bar
+
+The global playback bar places the current track’s cover to the left of its
+playback information. Queue uses its full panel for the list and Home keeps
+its Continue row. Album, artist and playlist details keep their own artwork.
+
+The bar uses seven rows when the cover fits and five rows otherwise. The
+cover’s space is reserved before the image loads and stays allocated if the
+request fails, so an asynchronous result cannot move the list. Drawing,
+cover requests and scrolling use the same screen geometry.
+
+The playback bar and the detail panel cache their encoded images separately.
+The same album can be visible in both places at different sizes, including
+while the terminal is being resized.
+
+## 2026-12-08 — #249: Enlarge the playback cover
+
+The playback cover now occupies ten rows. The expanded bar puts two blank
+rows above the playback text and displays the output verdict immediately
+below the signal path. With insufficient space for the cover, the bar uses
+the five-row layout with the verdict alongside the signal path.
+
+## 2026-12-08 — #249: Reduce the playback cover to seven rows
+
+The cover uses seven rows, with one blank row above the playback text.
+The signal path and its verdict still occupy separate lines in the expanded bar.
+
+## 2026-12-08 — #249: Set the playback cover to eight rows
+
+The cover uses eight rows. The playback text starts after one blank row.
+
+## 2026-12-08 — #249: Give playback metadata separate rows
+
+The expanded bar gives the playback state, artist, track title, and album
+title one row each. The playback state starts at the top of the cover. The album comes from the queue item matching the
+playing track's ID. An unavailable album leaves its row blank.

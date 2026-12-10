@@ -59,6 +59,7 @@ desktop keyring, and TOML configuration.
 | #20 | Album and artist views, opened from a search result | Closed |
 | #21 | Library: favorite tracks/albums and the user's playlists | Closed (PRs #95–#98) |
 | #24 | Covers in the terminal (`ratatui-image`) | Closed (PRs #99–#105, all 7 parts) |
+| #249 | Show the current track’s cover in the global playback bar and give Queue its full panel | Open |
 
 The catalog (search, an album, an artist, the library) is served by the
 **daemon**, not the TUI process: the TUI depends only on `phonia-ipc`, so it

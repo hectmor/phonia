@@ -17,30 +17,53 @@ pub fn help_overflow(rows: u16) -> usize {
 /// scroll (the notice and the footer, when either shows, take their own row out of this in turn --
 /// see `lyrics::body_rows`).
 pub fn lyrics_panel_rows(state: &State) -> usize {
-    usize::from(content_area(Rect::new(0, 0, state.size.0, state.size.1)).height)
+    usize::from(content_area(state, Rect::new(0, 0, state.size.0, state.size.1)).height)
 }
 
 use crate::app::{Connection, Focus, Section, State, seconds_left};
 use crate::covers::{self, Covers};
 use crate::theme::Theme;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
-use ratatui_image::Image;
+use ratatui_image::{FontSize, Image};
 use std::ops::RangeInclusive;
 
 /// The columns the sidebar takes: the longest section name and room for the border and the mark.
 const SIDEBAR_WIDTH: u16 = 14;
-/// The rows of the bar at the bottom: a border and four lines. Always this many, in every
-/// connection state, so the main panel's own height never depends on what is playing or whether a
-/// signal-path verdict has arrived yet.
+/// The top border and four lines of playback information.
 const BAR_HEIGHT: u16 = 5;
-/// The rows the now-playing header takes when there is no cover beside it to size it by (no
-/// picker, no cover id, or not enough room for one): title, artist, quality and a blank
-/// separator -- exactly what [`now_playing_header`] can ever produce, text never needing more
-/// room the way an image would.
-const HEADER_TEXT_ROWS: u16 = 4;
+const PLAYBACK_COVER_ROWS: u16 = 8;
+const EXPANDED_BAR_HEIGHT: u16 = 9;
+const MIN_PLAYBACK_TEXT_COLUMNS: u16 = 20;
+
+/// The cover geometry is independent of the state of its download.
+pub fn playback_cover(state: &State, screen: Rect) -> Option<covers::Wanted> {
+    if !fits_screen(screen)
+        || screen.height < EXPANDED_BAR_HEIGHT + 5
+        || state.connection != Connection::Connected
+    {
+        return None;
+    }
+    let (width, height) = state.image_cell_size?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let columns = (u32::from(PLAYBACK_COVER_ROWS) * u32::from(height) / u32::from(width)).max(1);
+    let columns = u16::try_from(columns).ok()?;
+    if columns
+        > screen
+            .width
+            .saturating_sub(covers::COVER_GAP_COLS + MIN_PLAYBACK_TEXT_COLUMNS)
+    {
+        return None;
+    }
+    let cover = state.status.as_ref()?.track.as_ref()?.cover.as_deref();
+    let cells = Size::new(columns, PLAYBACK_COVER_ROWS);
+    let url = covers::track_cover_url(cover, cells, FontSize::new(width, height))?;
+    Some(covers::Wanted { url, cells })
+}
 
 /// The three areas of the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,9 +81,14 @@ pub(crate) const NARROW_COLUMNS: u16 = 60;
 const MIN_COLUMNS: u16 = 40;
 const MIN_ROWS: u16 = 10;
 
-pub fn areas(area: Rect) -> Areas {
+pub(crate) fn fits_screen(area: Rect) -> bool {
+    area.width >= MIN_COLUMNS && area.height >= MIN_ROWS
+}
+
+fn areas(area: Rect, cover: Option<&covers::Wanted>) -> Areas {
+    let bar_height = cover.map_or(BAR_HEIGHT, |_| EXPANDED_BAR_HEIGHT);
     let [top, bar] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(BAR_HEIGHT)]).areas(area);
+        Layout::vertical([Constraint::Min(0), Constraint::Length(bar_height)]).areas(area);
     let sidebar_width = if area.width >= NARROW_COLUMNS {
         SIDEBAR_WIDTH
     } else {
@@ -76,8 +104,8 @@ pub fn areas(area: Rect) -> Areas {
 /// nothing at all, rather than clipping, when the encoded protocol is larger than the area it is
 /// given. That reverses the deliberate approximation recorded in `docs/DECISIONS.md` on
 /// 2026-10-01: the border is load-bearing, not a rounding error.
-pub fn content_area(area: Rect) -> Rect {
-    Block::bordered().inner(areas(area).main)
+pub fn content_area(state: &State, area: Rect) -> Rect {
+    Block::bordered().inner(areas(area, playback_cover(state, area).as_ref()).main)
 }
 
 /// Paints `state` onto `frame`, and returns the scroll offset the main panel's list was drawn
@@ -86,16 +114,30 @@ pub fn content_area(area: Rect) -> Rect {
 /// `State::remember_scroll`, so the next render starts from where this one left off rather than
 /// recomputing the window from nothing. Still a pure read of `state`: drawing itself never
 /// mutates it.
-pub fn draw(state: &State, theme: &Theme, covers: &Covers, frame: &mut Frame) -> Option<usize> {
+pub fn draw(
+    state: &State,
+    theme: &Theme,
+    covers: &Covers,
+    playback_covers: &Covers,
+    frame: &mut Frame,
+) -> Option<usize> {
     let screen = frame.area();
-    if screen.width < MIN_COLUMNS || screen.height < MIN_ROWS {
+    if !fits_screen(screen) {
         draw_too_small(theme, frame);
         return None;
     }
-    let areas = areas(screen);
+    let cover = playback_cover(state, screen);
+    let areas = areas(screen, cover.as_ref());
     draw_sidebar(state, theme, frame, areas.sidebar);
     let shown = draw_main(state, theme, covers, frame, areas.main);
-    draw_bar(state, theme, frame, areas.bar);
+    draw_bar(
+        state,
+        theme,
+        playback_covers,
+        cover.as_ref(),
+        frame,
+        areas.bar,
+    );
     if state.help {
         help::draw(theme, state.help_scroll, frame);
     }
@@ -231,7 +273,7 @@ fn draw_main(
         lyrics::draw(state, theme, frame, inner);
         return None;
     }
-    // The queue: the currently playing track's own cover, when there is one, above the list.
+    // The queue fills its panel.
     let title = match &state.queue {
         Some(queue) => format!("Queue ({})", queue.items.len()),
         None => "Queue".to_string(),
@@ -239,15 +281,13 @@ fn draw_main(
     let block = panel(&title, focused, theme);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    draw_queue(state, theme, covers, frame, inner, focused)
+    draw_queue(state, theme, frame, inner, focused)
 }
 
-/// The queue's entries, in play order; the currently playing track's own cover shows above the
-/// list when there is one, there is room, and the terminal can show one at all.
+/// The queue's entries in queue order.
 fn draw_queue(
     state: &State,
     theme: &Theme,
-    covers: &Covers,
     frame: &mut Frame,
     area: Rect,
     focused: bool,
@@ -259,57 +299,7 @@ fn draw_queue(
         );
         return None;
     };
-    let track = state
-        .status
-        .as_ref()
-        .and_then(|status| status.track.as_ref());
-    let cover = track.and_then(|track| track.cover.as_deref());
-    // Same rule as an opened album's or playlist's header (see `browse::draw_track_list`):
-    // reserved only when a cover could actually show here, never on whether it has arrived yet.
-    let reserved = covers.picker().and_then(|picker| {
-        let cells = covers::cover_size(area, picker.font_size())?;
-        let url = covers::track_cover_url(cover, cells, picker.font_size())?;
-        Some((url, cells))
-    });
-    let (cover_area, header_area, list_area) = match reserved {
-        Some((url, cells)) => {
-            let [top, _, list_area] = Layout::vertical([
-                Constraint::Length(cells.height),
-                Constraint::Length(covers::COVER_GAP_ROWS),
-                Constraint::Min(0),
-            ])
-            .areas(area);
-            let [cover_area, _, header_area] = Layout::horizontal([
-                Constraint::Length(cells.width),
-                Constraint::Length(covers::COVER_GAP_COLS),
-                Constraint::Min(0),
-            ])
-            .areas(top);
-            (Some((cover_area, url, cells)), Some(header_area), list_area)
-        }
-        // No image to size the header by (no picker, no cover, or not enough room for one), but
-        // there is still a track to name: reserved on "is one playing", never on whether a cover
-        // could have shown -- the same discipline as the cover case above, just without a cover.
-        None if track.is_some() && area.height >= HEADER_TEXT_ROWS => {
-            let [header_area, list_area] =
-                Layout::vertical([Constraint::Length(HEADER_TEXT_ROWS), Constraint::Min(0)])
-                    .areas(area);
-            (None, Some(header_area), list_area)
-        }
-        None => (None, None, area),
-    };
-    if let Some((cover_area, url, cells)) = &cover_area
-        && let Some(protocol) = covers.ready(url, *cells)
-    {
-        frame.render_widget(Image::new(protocol), *cover_area);
-    }
-    if let Some(header_area) = header_area {
-        frame.render_widget(
-            Paragraph::new(now_playing_header(state, theme)),
-            header_area,
-        );
-    }
-    let rows = usize::from(list_area.height);
+    let rows = usize::from(area.height);
     // The window tracks the cursor whether or not the queue has the focus, so switching focus
     // away and back never moves it; only the highlight depends on focus.
     let start = keep_in_view(
@@ -321,37 +311,9 @@ fn draw_queue(
     let marked = focused.then(|| state.queue_cursor.marked());
     frame.render_widget(
         Paragraph::new(queue_lines(queue, marked, start, rows, theme)),
-        list_area,
+        area,
     );
     Some(start)
-}
-
-/// The currently playing track: its title (bold, the thing to look at), the artist on its own
-/// quieter line beneath it, and the quality tier when it is streamed from TIDAL. Reserved
-/// whenever a track is playing, cover or no cover (see `draw_queue`), so this is never called
-/// with nothing to show.
-fn now_playing_header<'a>(state: &State, theme: &Theme) -> Vec<Line<'a>> {
-    let Some(track) = state
-        .status
-        .as_ref()
-        .and_then(|status| status.track.as_ref())
-    else {
-        return Vec::new();
-    };
-    let title = track
-        .title
-        .clone()
-        .or_else(|| track.source.clone())
-        .unwrap_or_else(|| "?".to_string());
-    let mut lines = vec![Line::styled(title, theme.accent)];
-    if let Some(artist) = &track.artist {
-        lines.push(Line::styled(format!("◉ {artist}"), theme.dim));
-    }
-    if let Some(quality) = track.quality {
-        lines.push(Line::styled(quality.delivered.to_string(), theme.dim));
-    }
-    lines.push(Line::raw(""));
-    lines
 }
 
 /// Where the window should start so `cursor` stays on screen among `rows`, moving as little as
@@ -444,35 +406,43 @@ fn connected_line<'a>(state: &State, theme: &Theme) -> Line<'a> {
 
 /// The signal path: what is playing, through what format, to which device, with the bit-perfect
 /// verdict -- or as much of that as is known yet, down to nothing at all with no connection.
-fn signal_line<'a>(state: &State, theme: &Theme, width: u16) -> Line<'a> {
+fn signal_lines<'a>(
+    state: &State,
+    theme: &Theme,
+    width: u16,
+    separate_verdict: bool,
+) -> (Line<'a>, Line<'a>) {
     // The daemon's own last word on why playback just failed (e.g. a track the DAC refuses) takes
     // priority over anything `status` itself says: `TrackEnded` has likely already cleared the
     // track this error was about, so without this check the line would just go blank or show
     // whatever output was last known, losing the one thing worth saying right now.
     if let Some(error) = &state.playback_error {
         let text = truncate(&format!("\u{2716} {error}"), usize::from(width));
-        return Line::styled(text, theme.error);
+        return (Line::styled(text, theme.error), Line::default());
     }
     let Some(status) = &state.status else {
-        return Line::raw("");
+        return (Line::raw(""), Line::default());
     };
     if let phonia_ipc::Output::Released { by } = &status.output {
         let text = match by {
             Some(by) => format!("Output released to {by}: resume to take it back"),
             None => "Output released: resume to take it back".to_string(),
         };
-        return Line::styled(text, theme.dim);
+        return (Line::styled(text, theme.dim), Line::default());
     }
     let Some(track) = &status.track else {
         let Some(route) = &status.route else {
-            return Line::raw("");
+            return (Line::raw(""), Line::default());
         };
         let mode = match route.mode {
             phonia_ipc::OutputMode::Exclusive => "exclusive",
             phonia_ipc::OutputMode::Shared => "shared, not bit-perfect",
             phonia_ipc::OutputMode::Unknown => "?",
         };
-        return Line::styled(format!("Output: {} ({mode})", route.description), theme.dim);
+        return (
+            Line::styled(format!("Output: {} ({mode})", route.description), theme.dim),
+            Line::default(),
+        );
     };
 
     let mut path = match &track.quality {
@@ -508,7 +478,10 @@ fn signal_line<'a>(state: &State, theme: &Theme, width: u16) -> Line<'a> {
             .as_ref()
             .map(|route| format!(" {}", route.description))
             .unwrap_or_default();
-        return Line::styled(format!("{path} \u{2192}{device}"), theme.dim);
+        return (
+            Line::styled(format!("{path} \u{2192}{device}"), theme.dim),
+            Line::default(),
+        );
     };
 
     let mut route_text = report.negotiated_format.clone();
@@ -535,12 +508,23 @@ fn signal_line<'a>(state: &State, theme: &Theme, width: u16) -> Line<'a> {
         theme.error
     };
 
+    if separate_verdict {
+        let width = usize::from(width);
+        return (
+            Line::styled(truncate(&full_path, width), theme.text),
+            Line::styled(truncate(&verdict, width), verdict_style),
+        );
+    }
+
     let (fitted_path, fitted_verdict) = fit(&full_path, &verdict, width);
-    Line::from(vec![
-        Span::styled(fitted_path.clone(), theme.text),
-        Span::raw(if fitted_path.is_empty() { "" } else { "  " }),
-        Span::styled(fitted_verdict, verdict_style),
-    ])
+    (
+        Line::from(vec![
+            Span::styled(fitted_path.clone(), theme.text),
+            Span::raw(if fitted_path.is_empty() { "" } else { "  " }),
+            Span::styled(fitted_verdict, verdict_style),
+        ]),
+        Line::default(),
+    )
 }
 
 /// Fits `path` and `verdict` into `width` columns (separated by two spaces when both are shown):
@@ -717,7 +701,32 @@ pub(super) fn tabs_line<'a>(tabs: &[TabLabel<'_>], width: u16, theme: &Theme) ->
     )])
 }
 
-fn draw_bar(state: &State, theme: &Theme, frame: &mut Frame, area: Rect) {
+fn draw_bar(
+    state: &State,
+    theme: &Theme,
+    playback_covers: &Covers,
+    cover: Option<&covers::Wanted>,
+    frame: &mut Frame,
+    area: Rect,
+) {
+    let border = Block::new().borders(Borders::TOP).border_style(theme.dim);
+    let inner = border.inner(area);
+    frame.render_widget(border, area);
+    let area = match cover {
+        Some(cover) => {
+            let [image, _, text] = Layout::horizontal([
+                Constraint::Length(cover.cells.width),
+                Constraint::Length(covers::COVER_GAP_COLS),
+                Constraint::Min(0),
+            ])
+            .areas(inner);
+            if let Some(protocol) = playback_covers.ready(&cover.url, cover.cells) {
+                frame.render_widget(Image::new(protocol), image);
+            }
+            text
+        }
+        None => inner,
+    };
     let lines = match &state.connection {
         Connection::Connecting => vec![
             Line::styled("Connecting to phoniad...", theme.dim),
@@ -745,15 +754,51 @@ fn draw_bar(state: &State, theme: &Theme, frame: &mut Frame, area: Rect) {
                 &suffix,
                 usize::from(area.width).saturating_sub(keys.chars().count()),
             );
-            vec![
-                connected_line(state, theme),
-                signal_line(state, theme, area.width),
+            let (signal, verdict) = signal_lines(state, theme, area.width, cover.is_some());
+            let mut lines =
+                match status.and_then(|status| Some((status.state, status.track.as_ref()?))) {
+                    Some((playback_state, track)) if cover.is_some() => {
+                        let album = track.item_id.and_then(|id| {
+                            state
+                                .queue
+                                .as_ref()?
+                                .items
+                                .iter()
+                                .find(|item| item.id == id)?
+                                .album
+                                .as_deref()
+                        });
+                        let playback = if state.last_error.is_some() || state.notice.is_some() {
+                            connected_line(state, theme)
+                        } else {
+                            Line::styled(state_word(playback_state), theme.text)
+                        };
+                        vec![
+                            playback,
+                            Line::styled(track.artist.as_deref().unwrap_or_default(), theme.text),
+                            Line::styled(
+                                track
+                                    .title
+                                    .as_deref()
+                                    .or(track.source.as_deref())
+                                    .unwrap_or("?"),
+                                theme.text,
+                            ),
+                            Line::styled(album.unwrap_or_default(), theme.text),
+                            signal,
+                            verdict,
+                        ]
+                    }
+                    _ => vec![connected_line(state, theme), signal],
+                };
+            lines.extend([
                 Line::styled(progress, theme.accent),
                 Line::from(vec![
                     Span::styled(keys, theme.dim),
                     Span::styled(suffix, theme.text),
                 ]),
-            ]
+            ]);
+            lines
         }
         Connection::Disconnected { reason, retry_in } => vec![
             Line::styled(format!("phoniad is not reachable: {reason}"), theme.error),
@@ -774,10 +819,7 @@ fn draw_bar(state: &State, theme: &Theme, frame: &mut Frame, area: Rect) {
             Line::styled("? help   q quit", theme.dim),
         ],
     };
-    frame.render_widget(
-        Paragraph::new(lines).block(Block::new().borders(Borders::TOP).border_style(theme.dim)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 #[cfg(test)]
@@ -787,6 +829,10 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+
+    fn draw(state: &State, theme: &Theme, covers: &Covers, frame: &mut Frame) -> Option<usize> {
+        super::draw(state, theme, covers, &Covers::disabled(), frame)
+    }
 
     /// The screen as text, one row per line.
     pub(crate) fn screen(state: &State, width: u16, height: u16) -> String {
@@ -1805,6 +1851,29 @@ mod tests {
     }
 
     #[test]
+    fn queue_paging_and_rendering_use_the_taller_bar() {
+        let mut state = long_queue(40);
+        state.image_cell_size = Some((10, 20));
+        start_aerodynamic(&mut state, Some(PLAYING_COVER));
+        update(&mut state, Msg::Resize(80, 15));
+        press(&mut state, 'l');
+        assert_eq!(state.queue_cursor.selected(), 0);
+        update(
+            &mut state,
+            Msg::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+        );
+        // Fifteen rows, less the nine-row playback bar and two borders, leave four rows.
+        assert_eq!(state.queue_cursor.selected(), 2);
+        for _ in 0..4 {
+            press(&mut state, 'j');
+        }
+        let buffer = playback_screen(&state, &Covers::disabled(), &Covers::disabled(), 80, 15);
+        assert!(buffer_row_text(&buffer, 1).contains("Track 4 "));
+        assert!(buffer_row_text(&buffer, 4).contains("Track 7 "));
+        assert!(buffer_row_text(&buffer, 9).contains("Aerodynamic"));
+    }
+
+    #[test]
     fn the_queue_window_holds_while_the_cursor_moves_inside_it() {
         let mut state = long_queue(40);
         press(&mut state, 'l');
@@ -1993,14 +2062,14 @@ mod tests {
     #[test]
     fn the_areas_do_not_overlap_and_fill_the_screen() {
         let area = Rect::new(0, 0, 80, 24);
-        let a = areas(area);
+        let a = areas(area, None);
         assert_eq!(a.sidebar.width, SIDEBAR_WIDTH);
         assert_eq!(a.sidebar.width + a.main.width, area.width);
         assert_eq!(a.sidebar.height + a.bar.height, area.height);
         assert_eq!(a.bar.y, a.sidebar.height);
         assert_eq!(a.main.x, a.sidebar.right());
         // Narrow: the sections list gives all its width to the panel.
-        let a = areas(Rect::new(0, 0, NARROW_COLUMNS - 1, 24));
+        let a = areas(Rect::new(0, 0, NARROW_COLUMNS - 1, 24), None);
         assert_eq!(a.sidebar.width, 0);
         assert_eq!(a.main.width, NARROW_COLUMNS - 1);
     }
@@ -2016,14 +2085,17 @@ mod tests {
         let screen = screen(&with_size(59, 24), 59, 24);
         assert!(!screen.contains(" 1 Home"), "{screen}");
         assert!(!screen.contains("phonia "), "{screen}");
-        assert_eq!(areas(Rect::new(0, 0, 59, 24)).main.width, 59);
+        assert_eq!(areas(Rect::new(0, 0, 59, 24), None).main.width, 59);
     }
 
     #[test]
     fn the_sections_list_is_still_there_at_sixty_columns() {
         let screen = screen(&with_size(60, 24), 60, 24);
         assert!(screen.contains(" 1 Home"), "{screen}");
-        assert_eq!(areas(Rect::new(0, 0, 60, 24)).sidebar.width, SIDEBAR_WIDTH);
+        assert_eq!(
+            areas(Rect::new(0, 0, 60, 24), None).sidebar.width,
+            SIDEBAR_WIDTH
+        );
     }
 
     #[test]
@@ -2917,7 +2989,7 @@ mod tests {
 
         let (width, height) = (100, 30);
         let theme = Theme::new(false);
-        let main = areas(Rect::new(0, 0, width, height)).main;
+        let main = areas(Rect::new(0, 0, width, height), None).main;
         let inner = panel("x", false, &theme).inner(main);
         let picker = Picker::halfblocks();
         let cells = covers::cover_size(inner, picker.font_size()).unwrap();
@@ -3012,8 +3084,10 @@ mod tests {
     ) -> (bool, String) {
         let full = Rect::new(0, 0, width, height);
         // What the draw computes, spelled out rather than shared: the fetch must match it.
-        let inner = panel("x", false, &Theme::new(false)).inner(areas(full).main);
-        let wanted = covers::wanted(state, covers, content_area(full)).expect("a cover is wanted");
+        let cover = playback_cover(state, full);
+        let inner = panel("x", false, &Theme::new(false)).inner(areas(full, cover.as_ref()).main);
+        let wanted =
+            covers::wanted(state, covers, content_area(state, full)).expect("a cover is wanted");
         if covers.start(&wanted.url, wanted.cells) {
             let picker = covers.picker().unwrap().clone();
             let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
@@ -3065,8 +3139,8 @@ mod tests {
                 for height in 10..=80 {
                     let full = Rect::new(0, 0, width, height);
                     assert_eq!(
-                        content_area(full),
-                        panel("x", false, &theme).inner(areas(full).main),
+                        content_area(&State::default(), full),
+                        panel("x", false, &theme).inner(areas(full, None).main),
                         "{section:?} at {width}x{height}"
                     );
                 }
@@ -3094,9 +3168,12 @@ mod tests {
             let (drawn, screen) = cover_shows_at(&state, &mut covers, width, height);
             assert!(drawn, "no cover at {width}x{height}:\n{screen}");
             rows.push(
-                covers::cover_size(content_area(Rect::new(0, 0, width, height)), font)
-                    .unwrap()
-                    .height,
+                covers::cover_size(
+                    content_area(&State::default(), Rect::new(0, 0, width, height)),
+                    font,
+                )
+                .unwrap()
+                .height,
             );
         }
         assert!(rows[1] > rows[0], "{rows:?}");
@@ -3120,7 +3197,8 @@ mod tests {
         let covers = Covers::new(Some(ratatui_image::picker::Picker::halfblocks()));
         let (width, height) = (100, 30);
         let theme = Theme::new(false);
-        let inner = panel("x", false, &theme).inner(areas(Rect::new(0, 0, width, height)).main);
+        let inner =
+            panel("x", false, &theme).inner(areas(Rect::new(0, 0, width, height), None).main);
         let cells = covers::cover_size(inner, covers.picker().unwrap().font_size()).unwrap();
 
         let screen = screen_with(&state, &covers, width, height);
@@ -3465,7 +3543,7 @@ mod tests {
 
         let (width, height) = (100, 30);
         let theme = Theme::new(false);
-        let main = areas(Rect::new(0, 0, width, height)).main;
+        let main = areas(Rect::new(0, 0, width, height), None).main;
         let inner = panel("x", false, &theme).inner(main);
         let picker = Picker::halfblocks();
         let cells = covers::cover_size(inner, picker.font_size()).unwrap();
@@ -3555,22 +3633,16 @@ mod tests {
         assert_eq!(covers_off, screen(&with_picture(Some("x")), 100, 30));
     }
 
-    #[test]
-    fn the_now_playing_tracks_cover_reserves_room_above_the_queue_and_draws_once_its_ready() {
-        use crate::covers::{self, Outcome};
-        use ratatui_image::Resize;
-        use ratatui_image::picker::Picker;
+    const PLAYING_COVER: &str = "3c6247c7-d0d7-4978-91b1-0bddc13f45b5";
 
-        let cover_id = "3c6247c7-d0d7-4978-91b1-0bddc13f45b5";
-        let mut state = connected();
-        press(&mut state, '2');
+    fn start_aerodynamic(state: &mut State, cover: Option<&str>) {
         update(
-            &mut state,
+            state,
             Msg::Daemon(phonia_ipc::Event::TrackStarted {
                 item_id: None,
                 source: Some("tidal:1".into()),
                 title: Some("Aerodynamic".into()),
-                artist: None,
+                artist: Some("Daft Punk".into()),
                 duration_ms: Some(343_000),
                 spec: phonia_ipc::Spec {
                     sample_rate: 44_100,
@@ -3579,136 +3651,206 @@ mod tests {
                 },
                 gapless: false,
                 quality: None,
-                cover: Some(cover_id.into()),
+                cover: cover.map(str::to_owned),
                 replay_gain: None,
             }),
         );
+        state.status.as_mut().unwrap().state = phonia_ipc::State::Playing;
+    }
 
-        let (width, height) = (100, 30);
-        let theme = Theme::new(false);
-        let main = areas(Rect::new(0, 0, width, height)).main;
-        let inner = panel("x", false, &theme).inner(main);
-        let picker = Picker::halfblocks();
-        let cells = covers::cover_size(inner, picker.font_size()).unwrap();
-        let url = covers::track_cover_url(Some(cover_id), cells, picker.font_size()).unwrap();
-
-        let mut covers = Covers::new(Some(picker.clone()));
-        covers.start(&url, cells);
+    fn ready_cover(covers: &mut Covers, wanted: covers::Wanted) {
+        let picker = covers.picker().unwrap();
+        let font = picker.font_size();
+        let cells = wanted.cells;
         let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
-            u32::from(cells.width) * 10,
-            u32::from(cells.height) * 20,
+            u32::from(cells.width) * u32::from(font.width),
+            u32::from(cells.height) * u32::from(font.height),
             image::Rgb([20, 220, 20]),
         ));
         let protocol = picker
-            .new_protocol(image, cells, Resize::default())
+            .new_protocol(image, cells, ratatui_image::Resize::default())
             .unwrap();
         covers.finish(
-            url,
+            wanted.url,
             cells,
-            Outcome::Ready {
+            covers::Outcome::Ready {
                 protocol,
                 bytes: std::sync::Arc::new(vec![]),
             },
         );
+    }
 
+    fn playback_screen(
+        state: &State,
+        main: &Covers,
+        playback: &Covers,
+        width: u16,
+        height: u16,
+    ) -> ratatui::buffer::Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| {
-                draw(&state, &theme, &covers, frame);
+                super::draw(state, &Theme::new(false), main, playback, frame);
             })
             .unwrap();
-        let buffer = terminal.backend().buffer().clone();
+        terminal.backend().buffer().clone()
+    }
 
-        let drawn = (inner.y..inner.y + cells.height).any(|y| {
-            (inner.x..inner.x + cells.width).any(|x| {
-                let cell = &buffer[(x, y)];
-                cell.fg != ratatui::style::Color::Reset || cell.bg != ratatui::style::Color::Reset
-            })
-        });
-        assert!(drawn, "no cover pixels found in the reserved area");
+    fn buffer_row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect()
+    }
 
-        let text = (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(text.contains("Aerodynamic"), "{text}");
-        assert!(
-            text.contains("Queue (0)"),
-            "the list is still shown below the cover: {text}"
-        );
+    fn cover_pixel(buffer: &ratatui::buffer::Buffer, x: u16, y: u16) -> bool {
+        use ratatui::style::Color;
+        let cell = &buffer[(x, y)];
+        cell.fg == Color::Rgb(20, 220, 20) || cell.bg == Color::Rgb(20, 220, 20)
     }
 
     #[test]
-    fn with_covers_off_or_nothing_playing_the_queue_layout_is_exactly_as_before() {
-        let not_playing = connected();
-        let playing_with_a_cover = || {
-            let mut state = connected();
-            update(
-                &mut state,
-                Msg::Daemon(phonia_ipc::Event::TrackStarted {
-                    item_id: None,
-                    source: Some("tidal:1".into()),
-                    title: Some("Aerodynamic".into()),
-                    artist: None,
-                    duration_ms: None,
-                    spec: phonia_ipc::Spec {
-                        sample_rate: 44_100,
-                        channels: 2,
-                        bits_per_sample: 16,
-                    },
-                    gapless: false,
-                    quality: None,
-                    cover: Some("3c6247c7-d0d7-4978-91b1-0bddc13f45b5".into()),
-                    replay_gain: None,
-                }),
-            );
-            state
-        };
-        let picker = Some(ratatui_image::picker::Picker::halfblocks());
+    fn the_bar_keeps_its_cover_space_while_queue_uses_its_full_panel() {
+        let mut state = long_queue(1);
+        state.image_cell_size = Some((10, 20));
+        start_aerodynamic(&mut state, Some(PLAYING_COVER));
 
-        // Covers enabled, but nothing playing (and so nothing with a cover id).
-        let nothing_playing = screen_with(&not_playing, &Covers::new(picker.clone()), 100, 30);
-        assert_eq!(nothing_playing, screen(&not_playing, 100, 30));
-
-        // Something playing with a cover id, but covers are off.
-        let covers_off = screen_with(&playing_with_a_cover(), &Covers::disabled(), 100, 30);
-        assert_eq!(covers_off, screen(&playing_with_a_cover(), 100, 30));
-    }
-
-    #[test]
-    fn the_title_and_artist_show_above_the_queue_even_with_no_cover_at_all() {
-        let mut state = connected();
-        press(&mut state, '2');
+        state.status.as_mut().unwrap().duration_ms = Some(343_000);
+        let item = &mut state.queue.as_mut().unwrap().items[0];
+        item.album = Some("Discovery".into());
+        state
+            .status
+            .as_mut()
+            .unwrap()
+            .track
+            .as_mut()
+            .unwrap()
+            .item_id = Some(item.id);
+        let mut report = a_sink_report(false, phonia_ipc::OutputMode::Shared);
+        report.source = state.status.as_ref().unwrap().spec.unwrap();
+        report.codec = Some("aptX".into());
+        report.lossy = true;
         update(
             &mut state,
-            Msg::Daemon(phonia_ipc::Event::TrackStarted {
-                item_id: None,
-                source: Some("tidal:1".into()),
-                title: Some("Sultans of Swing".into()),
-                artist: Some("Dire Straits".into()),
-                duration_ms: None,
-                spec: phonia_ipc::Spec {
-                    sample_rate: 44_100,
-                    channels: 2,
-                    bits_per_sample: 16,
-                },
-                gapless: false,
-                quality: None,
-                cover: None,
-                replay_gain: None,
-            }),
+            Msg::Daemon(phonia_ipc::Event::SinkReport(report)),
         );
-        // Covers disabled entirely: no picker, so a cover could never show here either way.
+
+        let main = Covers::disabled();
+        let mut playback = Covers::new(Some(ratatui_image::picker::Picker::halfblocks()));
+        let full = Rect::new(0, 0, 100, 30);
+        let wanted = playback_cover(&state, full).unwrap();
+        assert_eq!(wanted.cells, Size::new(16, 8));
+        assert_eq!(state.open_cover(), None);
+        assert!(playback.start(&wanted.url, wanted.cells));
+
+        let loading = playback_screen(&state, &main, &playback, 100, 30);
+        assert!(buffer_row_text(&loading, 1).contains("Track 1"));
+        for (row, text) in [
+            (22, "Playing"),
+            (23, "Daft Punk"),
+            (24, "Aerodynamic"),
+            (25, "Discovery"),
+        ] {
+            assert_eq!(buffer_row_text(&loading, row).trim(), text);
+            if row > 22 {
+                assert_eq!(loading[(18, row)].fg, loading[(18, 23)].fg);
+            }
+        }
+        assert!(buffer_row_text(&loading, 26).contains("→ S24_3LE → hw:1,0"));
+        assert!(buffer_row_text(&loading, 27).contains("SHARED, LOSSY CODEC"));
+        assert!(buffer_row_text(&loading, 28).contains("5:43"));
+        assert!(buffer_row_text(&loading, 29).contains("? help"));
+        assert!(!cover_pixel(&loading, 0, 22));
+
+        let mut failed = Covers::new(playback.picker().cloned());
+        assert!(failed.start(&wanted.url, wanted.cells));
+        failed.finish(
+            wanted.url.clone(),
+            wanted.cells,
+            covers::Outcome::Failed("image unavailable".into()),
+        );
+        assert_eq!(loading, playback_screen(&state, &main, &failed, 100, 30));
+
+        ready_cover(&mut playback, wanted);
+        let ready = playback_screen(&state, &main, &playback, 100, 30);
+        assert!(cover_pixel(&ready, 0, 22));
+        assert!(cover_pixel(&ready, 15, 29));
+        assert_eq!(buffer_row_text(&loading, 1), buffer_row_text(&ready, 1));
+        for x in 18..100 {
+            assert_eq!(loading[(x, 23)], ready[(x, 23)]);
+        }
+
+        press(&mut state, '1');
+        assert_eq!(state.open_cover(), None);
+        let home = playback_screen(&state, &main, &playback, 100, 30);
+        assert!(cover_pixel(&home, 0, 22));
+        assert!((0..21).all(|y| (0..100).all(|x| !cover_pixel(&home, x, y))));
+    }
+
+    #[test]
+    fn the_bar_compacts_when_a_cover_cannot_be_shown() {
+        let mut state = connected();
+        start_aerodynamic(&mut state, Some(PLAYING_COVER));
+        let full = Rect::new(0, 0, 100, 30);
+        assert!(playback_cover(&state, full).is_none(), "covers disabled");
+
+        state.image_cell_size = Some((10, 20));
+        assert!(playback_cover(&state, Rect::new(0, 0, 100, 13)).is_none());
+        assert!(playback_cover(&state, Rect::new(0, 0, 40, 14)).is_some());
+        state.image_cell_size = Some((6, 20));
+        assert!(playback_cover(&state, Rect::new(0, 0, 40, 14)).is_none());
+
+        start_aerodynamic(&mut state, None);
+        press(&mut state, '2');
+        assert!(playback_cover(&state, full).is_none());
         let text = screen(&state, 100, 30);
-        assert!(text.contains("Sultans of Swing"), "{text}");
-        assert!(text.contains("◉ Dire Straits"), "{text}");
+        assert!(text.lines().nth(1).unwrap().contains("The queue is empty."));
         assert!(
-            text.contains("Queue (0)"),
-            "the list is still shown below the header: {text}"
+            text.lines()
+                .nth(26)
+                .unwrap()
+                .starts_with("Playing  Daft Punk - Aerodynamic")
+        );
+    }
+
+    #[test]
+    fn the_detail_and_the_bar_can_show_the_same_image_at_different_sizes() {
+        let mut state = state_with_an_open_album();
+        state.connection = Connection::Connected;
+        state.status = Some(crate::app::tests_support::status());
+        state.image_cell_size = Some((10, 20));
+        start_aerodynamic(&mut state, Some(PLAYING_COVER));
+
+        let picker = ratatui_image::picker::Picker::halfblocks();
+        let mut main = Covers::new(Some(picker.clone()));
+        let mut playback = Covers::new(Some(picker));
+        let before = Rect::new(0, 0, 100, 29);
+        let detail_before = covers::wanted(&state, &main, content_area(&state, before)).unwrap();
+        let bar = playback_cover(&state, before).unwrap();
+        assert_eq!(detail_before.url, bar.url);
+        assert_ne!(detail_before.cells, bar.cells);
+        assert!(main.start(&detail_before.url, detail_before.cells));
+        assert!(playback.start(&bar.url, bar.cells));
+
+        let after = Rect::new(0, 0, 100, 32);
+        let detail_after = covers::wanted(&state, &main, content_area(&state, after)).unwrap();
+        assert_eq!(detail_after.url, detail_before.url);
+        assert_ne!(detail_after.cells, detail_before.cells);
+        assert_eq!(playback_cover(&state, after).as_ref(), Some(&bar));
+        assert!(main.start(&detail_after.url, detail_after.cells));
+        ready_cover(&mut main, detail_before);
+        assert!(main.ready(&detail_after.url, detail_after.cells).is_none());
+        ready_cover(&mut playback, bar);
+        ready_cover(&mut main, detail_after);
+        let buffer = playback_screen(&state, &main, &playback, 100, 32);
+        assert!(cover_pixel(&buffer, 15, 1));
+        assert!(cover_pixel(&buffer, 0, 24));
+
+        start_aerodynamic(&mut state, Some("ab"));
+        let buffer = playback_screen(&state, &main, &playback, 100, 32);
+        assert!(cover_pixel(&buffer, 15, 1));
+        assert!(
+            !cover_pixel(&buffer, 0, 24),
+            "the previous track's cover is stale"
         );
     }
 

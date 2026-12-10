@@ -106,6 +106,8 @@ pub struct State {
     pub pending: Vec<Key>,
     /// The size of the terminal, columns and rows.
     pub size: (u16, u16),
+    /// Pixel dimensions of a terminal cell when image support is enabled.
+    pub image_cell_size: Option<(u16, u16)>,
     pub connection: Connection,
     /// The daemon, once connected; kept after it goes away, so the screen still says what it was.
     pub server: Option<Server>,
@@ -176,27 +178,16 @@ impl State {
     /// which also holds the bar and the borders), and at least one.
     fn half_page(&self) -> usize {
         let area = ratatui::layout::Rect::new(0, 0, self.size.0, self.size.1);
-        usize::from(crate::view::content_area(area).height / 2).max(1)
+        usize::from(crate::view::content_area(self, area).height / 2).max(1)
     }
 
-    /// The cover (or picture) the main panel's current section wants to show: an opened album's
-    /// or playlist's cover, an opened artist's picture, or, in the queue section, the currently
-    /// playing track's own album cover. `None` with nothing open, nothing playing, or no cover.
+    /// The cover of an opened album or playlist, or the picture of an opened artist.
     pub fn open_cover(&self) -> Option<(phonia_ipc::image::Kind, &str)> {
-        let now_playing = || {
-            let cover = self.status.as_ref()?.track.as_ref()?.cover.as_deref()?;
-            Some((phonia_ipc::image::Kind::AlbumCover, cover))
-        };
         let stack = match self.section() {
-            // Nothing of Home's own open yet: its "Continue" row is about the same now-playing
-            // track Queue shows.
-            Section::Home if self.home_views.is_empty() => return now_playing(),
             Section::Home => &self.home_views,
-            Section::Queue => return now_playing(),
             Section::Search => &self.search_views,
             Section::Library => &self.library_views,
-            // Nothing to show here: the lyrics have no cover of their own.
-            Section::Lyrics => return None,
+            Section::Queue | Section::Lyrics => return None,
         };
         match stack.top()? {
             browse::View::TrackList(view) => {
@@ -8661,7 +8652,9 @@ mod tests {
     #[test]
     fn scrolling_plain_lyrics_is_clamped_to_how_many_lines_there_are() {
         let mut state = connected_on_tidal_track("9");
-        update(&mut state, Msg::Resize(80, 14));
+        state.image_cell_size = Some((10, 20));
+        state.status.as_mut().unwrap().track.as_mut().unwrap().cover = Some("ab".into());
+        update(&mut state, Msg::Resize(80, 16));
         let effects = ch(&mut state, '5');
         let (tag, _) = search_request(effects);
         // More lines than any reasonable terminal shows at once, so there is always room to
@@ -8689,6 +8682,10 @@ mod tests {
             unreachable!()
         };
         let rows = crate::view::lyrics_panel_rows(&state);
+        assert_eq!(
+            rows, 5,
+            "fourteen rows less seven for the bar and two borders"
+        );
         let max = lyrics::max_scroll(&lyrics, lyrics::body_rows(&lyrics, rows));
         assert!(max > 0, "the test needs more lines than fit on screen");
         assert_eq!(state.lyrics.as_ref().unwrap().scroll, Some(max));
