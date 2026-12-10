@@ -234,6 +234,7 @@ from the same table the keys are read from.
 | `n` / `p` | next / previous track; `<` `>` seek 10 s |
 | `+` `-` / `m` | volume / mute |
 | `s` / `r` / `O` | shuffle / repeat / autoplay |
+| `cs` | show the current album cover in a larger window, `Esc` closes it |
 | `d`, `J` `K`, `cc` | in the queue: remove, move, clear (two presses) |
 | `gc` | in the queue: go to the track playing |
 | `V` | mark a block of rows, then `d` `J` `K` in the queue or `a` `A` anywhere else; `Esc` leaves |
