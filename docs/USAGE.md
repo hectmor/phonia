@@ -107,7 +107,10 @@ track is in [AUDIO.md](AUDIO.md). Start at the [README](../README.md).
   auto|halfblocks|off`** (default `auto`) controls its covers (#24): an opened album's or
   playlist's header and an opened artist's page show artwork beside their text,
   sized to fit the panel. The current track's cover uses eight rows in the
-  global playback bar when it fits. The expanded bar puts the signal path
+  global playback bar when it fits. Press `cs` to show a larger album cover in a centered
+  window. It follows the current track, including while paused, and uses the same
+  `--covers` setting. Press `Esc` to return to the same panel and selection.
+  `Ctrl-c` quits from the window. The expanded bar puts the signal path
   and its verdict on separate lines, below the playback state, artist, track
   title, and album title when available. Queue uses its panel for the track list.
   Artwork is drawn

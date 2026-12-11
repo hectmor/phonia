@@ -103,7 +103,8 @@ async fn event_loop(
     };
     let mut covers = ScreenCovers {
         main: Covers::new(picker.clone()),
-        playback: Covers::new(picker),
+        playback: Covers::new(picker.clone()),
+        overlay: Covers::new(picker),
     };
     let size = terminal.size()?;
     app::update(&mut state, Msg::Resize(size.width, size.height));
@@ -135,6 +136,7 @@ async fn event_loop(
                 match region {
                     CoverRegion::Main => &mut covers.main,
                     CoverRegion::Playback => &mut covers.playback,
+                    CoverRegion::Overlay => &mut covers.overlay,
                 }.finish(url, cells, outcome);
                 paint(terminal, &mut state, &theme, &covers)?;
                 continue;
@@ -181,8 +183,16 @@ fn paint(
     covers: &ScreenCovers,
 ) -> Result<()> {
     let mut shown = None;
-    terminal
-        .draw(|frame| shown = view::draw(state, theme, &covers.main, &covers.playback, frame))?;
+    terminal.draw(|frame| {
+        shown = view::draw_with_overlay(
+            state,
+            theme,
+            &covers.main,
+            &covers.playback,
+            &covers.overlay,
+            frame,
+        );
+    })?;
     if let Some(scroll) = shown {
         state.remember_scroll(scroll);
     }
@@ -192,16 +202,18 @@ fn paint(
 struct ScreenCovers {
     main: Covers,
     playback: Covers,
+    overlay: Covers,
 }
 
 enum CoverRegion {
     Main,
     Playback,
+    Overlay,
 }
 
 type CoverResult = (CoverRegion, String, ratatui::layout::Size, Outcome);
 
-/// Both regions resolve their requests from the same geometry used by the renderer.
+/// Every region resolves its request from the same geometry used by the renderer.
 fn maybe_fetch_covers(
     state: &State,
     covers: &mut ScreenCovers,
@@ -209,6 +221,15 @@ fn maybe_fetch_covers(
     done: &mpsc::UnboundedSender<CoverResult>,
 ) {
     let full = ratatui::layout::Rect::new(0, 0, terminal_size.width, terminal_size.height);
+    if let Some(wanted) = view::now_playing_cover(state, &covers.overlay, full) {
+        fetch_cover(
+            wanted,
+            CoverRegion::Overlay,
+            &mut covers.overlay,
+            [&covers.playback, &covers.main],
+            done,
+        );
+    }
     if !view::fits_screen(full) {
         return;
     }
@@ -217,7 +238,7 @@ fn maybe_fetch_covers(
             wanted,
             CoverRegion::Main,
             &mut covers.main,
-            &covers.playback,
+            [&covers.playback, &covers.overlay],
             done,
         );
     }
@@ -226,7 +247,7 @@ fn maybe_fetch_covers(
             wanted,
             CoverRegion::Playback,
             &mut covers.playback,
-            &covers.main,
+            [&covers.main, &covers.overlay],
             done,
         );
     }
@@ -236,7 +257,7 @@ fn fetch_cover(
     covers::Wanted { url, cells }: covers::Wanted,
     region: CoverRegion,
     covers: &mut Covers,
-    other: &Covers,
+    other: [&Covers; 2],
     done: &mpsc::UnboundedSender<CoverResult>,
 ) {
     let Some(picker) = covers.picker().cloned() else {
@@ -245,7 +266,9 @@ fn fetch_cover(
     if !covers.start(&url, cells) {
         return;
     }
-    let held = covers.bytes(&url).or_else(|| other.bytes(&url));
+    let held = covers
+        .bytes(&url)
+        .or_else(|| other.into_iter().find_map(|cache| cache.bytes(&url)));
     let done = done.clone();
     tokio::spawn(async move {
         let outcome = covers::fetch(url.clone(), picker, cells, covers::http_source(), held).await;

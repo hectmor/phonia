@@ -3,8 +3,8 @@
 //!
 //! Covers are a resource for drawing, like [`crate::theme::Theme`], not app state: they never go
 //! through [`crate::app::State`], which stays pure and comparable (`Eq`), so a cover that is still
-//! loading, or one that failed, never has to be modelled there. The main panel and playback bar
-//! each have a cache so one can encode a URL at a different size from the other.
+//! loading, or one that failed, never has to be modelled there. Each screen region has a cache
+//! so the same URL can be drawn at different sizes.
 
 use crate::app;
 use crate::browse::Header;
@@ -168,6 +168,10 @@ impl Covers {
         Some(self.ready.get(url)?.bytes.clone())
     }
 
+    pub fn failed(&self, url: &str) -> bool {
+        self.failed.contains(url)
+    }
+
     /// Whether `url` is worth asking for *at this size*: not that very fetch already in flight,
     /// not failed, and not already encoded for exactly these cells. (Not by `protocol.size()`:
     /// `Resize::Fit` never upscales, so an encode can come out smaller than it was asked for.)
@@ -291,6 +295,16 @@ pub const COVER_GAP_COLS: u16 = 2;
 /// Rows left between the cover and the list beneath it.
 pub const COVER_GAP_ROWS: u16 = 1;
 
+/// How many columns fit the pixel height of this many rows.
+pub(crate) fn square_columns(rows: u16, font_size: FontSize) -> Option<u16> {
+    if font_size.height == 0 {
+        return None;
+    }
+    let columns =
+        (u32::from(rows) * u32::from(font_size.height)).checked_div(u32::from(font_size.width))?;
+    u16::try_from(columns.max(1)).ok()
+}
+
 /// The size, in cells, a cover should be encoded at to fit `area`: the largest tier that is at
 /// most a third of its height, with the width computed from the terminal's own font size so the
 /// image comes out square in pixels, not just in character cells (usually about twice as tall as
@@ -309,17 +323,11 @@ pub fn cover_size(area: Rect, font_size: FontSize) -> Option<Size> {
     /// 1280 px one.
     const TIERS: [u16; 11] = [6, 7, 8, 9, 10, 11, 12, 16, 20, 24, 30];
 
-    if font_size.width == 0 || font_size.height == 0 {
-        return None;
-    }
-    // Square in pixels, not just in cells: cells are usually about twice as tall as wide.
-    let width_of = |height: u16| {
-        ((u32::from(height) * u32::from(font_size.height)) / u32::from(font_size.width)).max(1)
-            as u16
-    };
     let fits = |height: u16| {
         height + COVER_GAP_ROWS <= area.height
-            && width_of(height) + COVER_GAP_COLS + MIN_TEXT_WIDTH <= area.width
+            && square_columns(height, font_size).is_some_and(|width| {
+                width <= area.width.saturating_sub(COVER_GAP_COLS + MIN_TEXT_WIDTH)
+            })
     };
     // A third of the pane, so the list under it always keeps the larger share -- except for the
     // smallest tier, which shows whenever it fits at all: phonia is designed for 80x24, where a
@@ -330,7 +338,7 @@ pub fn cover_size(area: Rect, font_size: FontSize) -> Option<Size> {
         .copied()
         .find(|&height| height <= area.height / 3 && fits(height))
         .or_else(|| fits(MIN_HEIGHT).then_some(MIN_HEIGHT))?;
-    Some(Size::new(width_of(height), height))
+    Some(Size::new(square_columns(height, font_size)?, height))
 }
 
 #[cfg(test)]

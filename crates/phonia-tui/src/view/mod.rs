@@ -5,6 +5,7 @@ mod help;
 mod home;
 mod library;
 mod lyrics;
+mod now_playing_cover;
 mod search;
 
 /// How far the help can scroll on a screen `rows` tall.
@@ -47,11 +48,8 @@ pub fn playback_cover(state: &State, screen: Rect) -> Option<covers::Wanted> {
         return None;
     }
     let (width, height) = state.image_cell_size?;
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let columns = (u32::from(PLAYBACK_COVER_ROWS) * u32::from(height) / u32::from(width)).max(1);
-    let columns = u16::try_from(columns).ok()?;
+    let font_size = FontSize::new(width, height);
+    let columns = covers::square_columns(PLAYBACK_COVER_ROWS, font_size)?;
     if columns
         > screen
             .width
@@ -61,7 +59,7 @@ pub fn playback_cover(state: &State, screen: Rect) -> Option<covers::Wanted> {
     }
     let cover = state.status.as_ref()?.track.as_ref()?.cover.as_deref();
     let cells = Size::new(columns, PLAYBACK_COVER_ROWS);
-    let url = covers::track_cover_url(cover, cells, FontSize::new(width, height))?;
+    let url = covers::track_cover_url(cover, cells, font_size)?;
     Some(covers::Wanted { url, cells })
 }
 
@@ -108,9 +106,17 @@ pub fn content_area(state: &State, area: Rect) -> Rect {
     Block::bordered().inner(areas(area, playback_cover(state, area).as_ref()).main)
 }
 
+pub(crate) fn now_playing_cover(
+    state: &State,
+    covers: &Covers,
+    full: Rect,
+) -> Option<covers::Wanted> {
+    now_playing_cover::Overlay::new(state, covers, full)?.wanted()
+}
+
 /// Paints `state` onto `frame`, and returns the scroll offset the main panel's list was drawn
-/// at, if it has one (`None` on Lyrics, which has no list, and when the terminal is too small to
-/// draw at all) -- the caller stores it back onto the matching `Cursor` with
+/// at, if it has one (`None` on Lyrics, when the terminal is too small to draw the list, or
+/// while the cover window has focus) -- the caller stores it back onto the matching `Cursor` with
 /// `State::remember_scroll`, so the next render starts from where this one left off rather than
 /// recomputing the window from nothing. Still a pure read of `state`: drawing itself never
 /// mutates it.
@@ -121,15 +127,38 @@ pub fn draw(
     playback_covers: &Covers,
     frame: &mut Frame,
 ) -> Option<usize> {
+    draw_with_overlay(
+        state,
+        theme,
+        covers,
+        playback_covers,
+        &Covers::disabled(),
+        frame,
+    )
+}
+
+pub(crate) fn draw_with_overlay(
+    state: &State,
+    theme: &Theme,
+    covers: &Covers,
+    playback_covers: &Covers,
+    overlay_covers: &Covers,
+    frame: &mut Frame,
+) -> Option<usize> {
     let screen = frame.area();
+    let overlay = now_playing_cover::Overlay::new(state, overlay_covers, screen);
     if !fits_screen(screen) {
         draw_too_small(theme, frame);
+        if let Some(overlay) = overlay {
+            overlay.draw(theme, overlay_covers, frame);
+        }
         return None;
     }
+    let occluded = overlay.as_ref().map(|overlay| overlay.area);
     let cover = playback_cover(state, screen);
     let areas = areas(screen, cover.as_ref());
     draw_sidebar(state, theme, frame, areas.sidebar);
-    let shown = draw_main(state, theme, covers, frame, areas.main);
+    let shown = draw_main(state, theme, covers, frame, areas.main, occluded);
     draw_bar(
         state,
         theme,
@@ -137,11 +166,30 @@ pub fn draw(
         cover.as_ref(),
         frame,
         areas.bar,
+        occluded,
     );
-    if state.help {
+    if let Some(overlay) = overlay {
+        overlay.draw(theme, overlay_covers, frame);
+        return None;
+    } else if state.help {
         help::draw(theme, state.help_scroll, frame);
     }
     shown
+}
+
+/// Some graphics protocols draw the whole image from a single cell. Suppress any image
+/// that crosses the overlay boundary before it can be encoded in the frame.
+fn draw_background_image(
+    frame: &mut Frame,
+    protocol: &ratatui_image::protocol::Protocol,
+    area: Rect,
+    occluded: Option<Rect>,
+) {
+    let size = protocol.size();
+    let image = Rect::new(area.x, area.y, size.width, size.height);
+    if occluded.is_none_or(|overlay| !overlay.intersects(image)) {
+        frame.render_widget(Image::new(protocol), area);
+    }
 }
 
 fn draw_too_small(theme: &Theme, frame: &mut Frame) {
@@ -204,6 +252,7 @@ fn draw_main(
     covers: &Covers,
     frame: &mut Frame,
     area: Rect,
+    occluded: Option<Rect>,
 ) -> Option<usize> {
     let focused = state.focus == Focus::Main;
     // Home, likewise, may have an album, a playlist or a folder opened from one of its blocks.
@@ -219,7 +268,15 @@ fn draw_main(
         return if state.home_views.is_empty() {
             home::draw(state, theme, focused, frame, inner)
         } else {
-            browse::draw(state, &state.home_views, theme, covers, frame, inner)
+            browse::draw(
+                state,
+                &state.home_views,
+                theme,
+                covers,
+                frame,
+                inner,
+                occluded,
+            )
         };
     }
     // The search has its own layout inside the panel: the line, the tabs and the results, or an
@@ -236,7 +293,15 @@ fn draw_main(
         return if state.search_views.is_empty() {
             search::draw(state, theme, frame, inner)
         } else {
-            browse::draw(state, &state.search_views, theme, covers, frame, inner)
+            browse::draw(
+                state,
+                &state.search_views,
+                theme,
+                covers,
+                frame,
+                inner,
+                occluded,
+            )
         };
     }
     // The library, likewise, may have an album or a playlist opened from it.
@@ -252,7 +317,15 @@ fn draw_main(
         return if state.library_views.is_empty() {
             library::draw(state, theme, frame, inner)
         } else {
-            browse::draw(state, &state.library_views, theme, covers, frame, inner)
+            browse::draw(
+                state,
+                &state.library_views,
+                theme,
+                covers,
+                frame,
+                inner,
+                occluded,
+            )
         };
     }
     if state.section() == Section::Lyrics {
@@ -708,6 +781,7 @@ fn draw_bar(
     cover: Option<&covers::Wanted>,
     frame: &mut Frame,
     area: Rect,
+    occluded: Option<Rect>,
 ) {
     let border = Block::new().borders(Borders::TOP).border_style(theme.dim);
     let inner = border.inner(area);
@@ -721,7 +795,7 @@ fn draw_bar(
             ])
             .areas(inner);
             if let Some(protocol) = playback_covers.ready(&cover.url, cover.cells) {
-                frame.render_widget(Image::new(protocol), image);
+                draw_background_image(frame, protocol, image, occluded);
             }
             text
         }
@@ -1742,9 +1816,10 @@ mod tests {
     #[test]
     fn on_a_tall_terminal_the_whole_help_shows_without_scrolling() {
         let mut state = State::default();
-        update(&mut state, Msg::Resize(100, 77));
+        let height = help::content_rows() as u16 + 2;
+        update(&mut state, Msg::Resize(100, height));
         press(&mut state, '?');
-        let text = screen(&state, 100, 77);
+        let text = screen(&state, 100, height);
         assert!(!text.contains("j/k scroll"), "{text}");
         for wanted in [
             "General",
@@ -1752,6 +1827,9 @@ mod tests {
             "Panels",
             "Playback",
             "repeat: off, all, one",
+            "show the current album cover",
+            "While typing a search",
+            "delete everything before the cursor",
         ] {
             assert!(text.contains(wanted), "{wanted:?} missing:\n{text}");
         }
@@ -3687,10 +3765,21 @@ mod tests {
         width: u16,
         height: u16,
     ) -> ratatui::buffer::Buffer {
+        screen_with_overlay(state, main, playback, &Covers::disabled(), width, height)
+    }
+
+    fn screen_with_overlay(
+        state: &State,
+        main: &Covers,
+        playback: &Covers,
+        overlay: &Covers,
+        width: u16,
+        height: u16,
+    ) -> ratatui::buffer::Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| {
-                super::draw(state, &Theme::new(false), main, playback, frame);
+                draw_with_overlay(state, &Theme::new(false), main, playback, overlay, frame);
             })
             .unwrap();
         terminal.backend().buffer().clone()
@@ -3706,6 +3795,130 @@ mod tests {
         use ratatui::style::Color;
         let cell = &buffer[(x, y)];
         cell.fg == Color::Rgb(20, 220, 20) || cell.bg == Color::Rgb(20, 220, 20)
+    }
+
+    #[test]
+    fn the_cover_window_follows_playback_and_renders_each_loading_outcome() {
+        use phonia_ipc::{Event, State as Playback};
+        use ratatui_image::picker::Picker;
+
+        let full = Rect::new(0, 0, 80, 24);
+        let mut state = long_queue(1);
+        let mut overlay = Covers::new(Some(Picker::halfblocks()));
+        let disabled = Covers::disabled();
+        let draw = |state: &State, overlay: &Covers| {
+            screen_with_overlay(
+                state,
+                &disabled,
+                &disabled,
+                overlay,
+                full.width,
+                full.height,
+            )
+        };
+        let has = |buffer: &ratatui::buffer::Buffer, text| {
+            (0..full.height).any(|y| buffer_row_text(buffer, y).contains(text))
+        };
+        assert!(now_playing_cover(&state, &overlay, full).is_none());
+        press(&mut state, 'c');
+        press(&mut state, 's');
+        assert!(has(&draw(&state, &overlay), "No current track."));
+        start_aerodynamic(&mut state, None);
+        assert!(has(&draw(&state, &overlay), "No cover art for this track."));
+
+        start_aerodynamic(&mut state, Some(PLAYING_COVER));
+        update(
+            &mut state,
+            Msg::Daemon(Event::StateChanged {
+                state: Playback::Paused,
+            }),
+        );
+        assert!(has(
+            &draw(&state, &disabled),
+            "Cover art is disabled or unsupported."
+        ));
+        assert!(now_playing_cover(&state, &disabled, full).is_none());
+        let wanted = now_playing_cover(&state, &overlay, full).unwrap();
+        assert_eq!(wanted.cells, Size::new(38, 19));
+        let narrow = now_playing_cover(&state, &overlay, Rect::new(0, 0, 40, 35)).unwrap();
+        assert_eq!(narrow.cells, Size::new(36, 18));
+        assert!(has(&draw(&state, &overlay), "Loading cover art..."));
+        assert!(overlay.start(&wanted.url, wanted.cells));
+        ready_cover(&mut overlay, wanted);
+        let ready = draw(&state, &overlay);
+        assert!(buffer_row_text(&ready, 1).contains("Now Playing Cover"));
+        assert!(buffer_row_text(&ready, 21).contains("Esc close"));
+        assert!(cover_pixel(&ready, 21, 2));
+        assert!(cover_pixel(&ready, 58, 20));
+        assert!(!cover_pixel(&ready, 20, 2));
+
+        start_aerodynamic(&mut state, Some("deadbeef"));
+        let new = now_playing_cover(&state, &overlay, full).unwrap();
+        assert!(new.url.contains("/deadbeef/"));
+        let loading = draw(&state, &overlay);
+        assert!(has(&loading, "Loading cover art..."));
+        assert!(!cover_pixel(&loading, 21, 2));
+        assert!(overlay.start(&new.url, new.cells));
+        overlay.finish(
+            new.url,
+            new.cells,
+            covers::Outcome::Failed("unavailable".into()),
+        );
+        assert!(has(&draw(&state, &overlay), "Could not load cover art."));
+
+        update(
+            &mut state,
+            Msg::Daemon(Event::StateChanged {
+                state: Playback::Stopped,
+            }),
+        );
+        assert!(has(&draw(&state, &overlay), "No current track."));
+        assert!(now_playing_cover(&state, &overlay, full).is_none());
+    }
+
+    #[test]
+    fn the_cover_window_hides_intersecting_background_art_until_closed() {
+        use crate::browse::{ArtistView, View};
+        use ratatui_image::picker::Picker;
+
+        let full = Rect::new(0, 0, 40, 24);
+        let mut state = long_queue(1);
+        state.image_cell_size = Some((10, 20));
+        start_aerodynamic(&mut state, Some(PLAYING_COVER));
+        press(&mut state, '3');
+        state.search_views.push(
+            0,
+            View::Artist(ArtistView::new(
+                "780".into(),
+                "Korn".into(),
+                Some(PLAYING_COVER.into()),
+            )),
+        );
+        let mut main = Covers::new(Some(Picker::halfblocks()));
+        let mut playback = Covers::new(Some(Picker::halfblocks()));
+        let overlay = Covers::new(Some(Picker::halfblocks()));
+        let header_area = content_area(&state, full);
+        let wanted = covers::wanted(&state, &main, header_area).unwrap();
+        assert!(main.start(&wanted.url, wanted.cells));
+        ready_cover(&mut main, wanted);
+        let wanted = playback_cover(&state, full).unwrap();
+        assert!(playback.start(&wanted.url, wanted.cells));
+        ready_cover(&mut playback, wanted);
+        let draw = |state: &State| {
+            screen_with_overlay(state, &main, &playback, &overlay, full.width, full.height)
+        };
+        let before = draw(&state);
+        // Their leading cells are outside the window. A graphics protocol can paint
+        // the whole image from that one cell.
+        assert!(cover_pixel(&before, 1, 1));
+        assert!(cover_pixel(&before, 0, 16));
+        press(&mut state, 'c');
+        press(&mut state, 's');
+        let opened = draw(&state);
+        assert!(!cover_pixel(&opened, 1, 1));
+        assert!(!cover_pixel(&opened, 0, 16));
+        press_key(&mut state, KeyCode::Esc);
+        assert_eq!(draw(&state), before);
     }
 
     #[test]

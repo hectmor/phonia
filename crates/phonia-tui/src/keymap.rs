@@ -11,8 +11,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub enum Action {
     Quit,
     ToggleHelp,
-    /// Closes the help, when it is open; otherwise leaves a block selection, if one is open.
-    CloseHelp,
+    /// Closes the open overlay or leaves a block selection.
+    Escape,
+    ShowNowPlayingCover,
     /// Starts a block selection anchored at the cursor (vim's visual-line mode), or ends one
     /// already open.
     Visual,
@@ -182,8 +183,8 @@ pub const BINDINGS: &[Binding] = &[
     bind(
         &[Key::plain(KeyCode::Esc)],
         "Esc",
-        Action::CloseHelp,
-        "close the help, or leave a block selection",
+        Action::Escape,
+        "close the help or cover, or leave a block selection",
         Group::General,
     ),
     bind(
@@ -347,6 +348,13 @@ pub const BINDINGS: &[Binding] = &[
         "s",
         Action::ToggleShuffle,
         "shuffle on or off",
+        Group::Playback,
+    ),
+    bind(
+        &[c('c'), c('s')],
+        "cs",
+        Action::ShowNowPlayingCover,
+        "show the current album cover",
         Group::Playback,
     ),
     bind(

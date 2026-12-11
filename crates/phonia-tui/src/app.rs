@@ -102,6 +102,7 @@ pub struct State {
     pub help: bool,
     /// How many lines the help is scrolled down, when it is longer than the screen.
     pub help_scroll: usize,
+    pub now_playing_cover: bool,
     /// Keys pressed that begin a longer binding (the first `g` of `gg`).
     pub pending: Vec<Key>,
     /// The size of the terminal, columns and rows.
@@ -1200,6 +1201,19 @@ fn set_status(state: &mut State, change: impl FnOnce(&mut Status)) {
 }
 
 fn on_key(state: &mut State, event: KeyEvent) -> Effects {
+    if state.now_playing_cover {
+        let key = Key::from_event(event);
+        return match keymap::resolve(&[], key) {
+            Resolution::Action(Action::Quit) if key == Key::ctrl('c') => {
+                Effects::command(Cmd::Quit)
+            }
+            Resolution::Action(Action::Escape) => {
+                state.now_playing_cover = false;
+                Effects::redraw()
+            }
+            _ => Effects::default(),
+        };
+    }
     // A notice is read once: the next key takes it away.
     let had_notice = state.notice.take().is_some();
     let mut effects = on_key_now(state, event);
@@ -1272,7 +1286,7 @@ fn on_key_typing(state: &mut State, event: KeyEvent) -> Effects {
 fn on_key_in_help(state: &mut State, key: Key) -> Effects {
     match keymap::resolve(&[], key) {
         Resolution::Action(Action::Quit) if key == Key::ctrl('c') => Effects::command(Cmd::Quit),
-        Resolution::Action(Action::Quit | Action::ToggleHelp | Action::CloseHelp) => {
+        Resolution::Action(Action::Quit | Action::ToggleHelp | Action::Escape) => {
             state.help = false;
             Effects::redraw()
         }
@@ -1440,9 +1454,11 @@ fn apply(state: &mut State, action: Action) -> Effects {
             state.help = !state.help;
             state.help_scroll = 0;
         }
-        // While the help is open this is handled apart; otherwise it leaves a block selection,
-        // wherever one might be open.
-        Action::CloseHelp => {
+        Action::ShowNowPlayingCover => {
+            state.now_playing_cover = true;
+            return Effects::redraw();
+        }
+        Action::Escape => {
             state.queue_cursor.end_visual();
             state.search.tracks.cursor.end_visual();
             if let Some(found) = open_tracks_mut(state) {
@@ -3378,6 +3394,42 @@ mod tests {
         let mut state = State::default();
         ch(&mut state, '?');
         assert_eq!(ctrl(&mut state, 'c').commands, vec![Cmd::Quit]);
+    }
+
+    #[test]
+    fn the_cover_window_captures_keys_and_escape_restores_the_queue() {
+        let mut state = in_the_queue(30);
+        state.queue_cursor.select(20, 30);
+        state.remember_scroll(12);
+        ch(&mut state, 'V');
+        ch(&mut state, 'j');
+        let before = state.clone();
+
+        assert_eq!(ch(&mut state, 'c'), Effects::default());
+        assert!(ch(&mut state, 's').redraw);
+        assert!(state.now_playing_cover);
+        for key in ['j', '1', 'q', '/', '?', ' ', 'c', 'c', 's'] {
+            assert_eq!(ch(&mut state, key), Effects::default());
+        }
+        assert_eq!(ctrl(&mut state, 'c').commands, vec![Cmd::Quit]);
+        assert!(press(&mut state, KeyCode::Esc).redraw);
+        assert_eq!(state, before);
+        assert!(matches!(
+            sent(ch(&mut state, 's')),
+            Request::SetShuffle { .. }
+        ));
+    }
+
+    #[test]
+    fn the_cover_keys_are_characters_while_typing_a_search() {
+        let mut state = State::default();
+        ch(&mut state, '/');
+        ch(&mut state, 'c');
+        ch(&mut state, 's');
+        assert_eq!(state.search.input.text(), "cs");
+        assert!(state.search.editing);
+        assert!(!state.now_playing_cover);
+        assert!(state.pending.is_empty());
     }
 
     #[test]
