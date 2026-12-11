@@ -45,6 +45,9 @@ any single assistant's own memory of past sessions. That is what this file, [ROA
 decisions log is the *why*, and this file is the *how*, so an audit can start here and check the other two against
 the issue tracker and the git history.
 
+For every change, review the README, usage guide, roadmap, and decisions log.
+Update the files affected by the change in the same pull request.
+
 **The people and the process.** One person (@hectmor) directs the project and makes every product
 and architectural call; an AI pair does the planning and the implementing. A harder design
 question (a new subsystem, a protocol change, a UI decision with real trade-offs) is planned first
