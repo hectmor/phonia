@@ -4257,3 +4257,14 @@ The cover uses eight rows. The playback text starts after one blank row.
 The expanded bar gives the playback state, artist, track title, and album
 title one row each. The playback state starts at the top of the cover. The album comes from the queue item matching the
 playing track's ID. An unavailable album leaves its row blank.
+
+## 2026-12-10 — #251: Give the current album cover its own window
+
+The `cs` chord opens a modal with room for a larger cover while preserving the
+current view and scroll position. The chord shares the existing `c` prefix
+with `cc` and keeps the single-key shuffle shortcut `s` immediate.
+
+The window follows the daemon's current track, including while paused. It
+uses the existing terminal graphics and cover settings with its own encoded
+image cache, so resizing the window can keep the playback-bar and detail
+images at their own sizes.
