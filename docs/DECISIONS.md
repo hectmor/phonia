@@ -4268,3 +4268,25 @@ The window follows the daemon's current track, including while paused. It
 uses the existing terminal graphics and cover settings with its own encoded
 image cache, so resizing the window can keep the playback-bar and detail
 images at their own sizes.
+
+## 2026-12-11 — #255: Refresh the README TUI recordings
+
+The seven existing demos now show the global playback bar with the current
+album cover. The playback-bar demo shows Queue's full track list and jumps to
+the current track with `gc`. The new cover demo opens the larger now-playing
+artwork with `cs` and closes it with `Esc`, returning to the same Queue selection.
+
+The demos were captured from the v1.5.0 release build in Ghostty on Xvfb at
+1400×760 and 10 frames per second. Ghostty's graphics protocol renders the
+album art and artist photographs. The GIFs use a full-statistics palette and
+Floyd–Steinberg dithering. Every take plays the 24-bit/192 kHz TIDAL version
+of Dire Straits' “Sultans of Swing.” Six show `S32_LE` and `BIT-PERFECT` on the
+Fosi Audio DS2. The album and artist demos show the `SHARED` signal path through
+a temporary silent output because the DAC was in use.
+
+## 2026-12-15 — #255: Update the recording notes for the final GIFs
+
+The replacement takes use several TIDAL tracks. The playback bar and lyrics
+demos show “Sultans of Swing” at 24-bit/192 kHz. The cover window shows
+Deathspell Omega's *Paracletus*, and the album and artist demos show
+bit-perfect output through the Fosi Audio DS2.

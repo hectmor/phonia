@@ -61,6 +61,7 @@ desktop keyring, and TOML configuration.
 | #24 | Covers in the terminal (`ratatui-image`) | Closed (PRs #99–#105, all 7 parts) |
 | #249 | Show the current track’s cover in the global playback bar and give Queue its full panel | Done (PR #250) |
 | #251 | Open a larger window for the current album cover with `cs` | Done (PR #252) |
+| #255 | Refresh the README TUI recordings and demonstrate the larger cover window | Done |
 
 The catalog (search, an album, an artist, the library) is served by the
 **daemon**, not the TUI process: the TUI depends only on `phonia-ipc`, so it
