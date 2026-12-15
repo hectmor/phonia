@@ -12,7 +12,7 @@
 > Requires an active [TIDAL](https://tidal.com) subscription — hi-res needs whichever
 > tier TIDAL grants the `HI_RES_LOSSLESS` entitlement to. Not affiliated with TIDAL.
 
-![Searching TIDAL from the terminal while a 24-bit/192 kHz track plays bit-perfect to the DAC](docs/media/search.gif)
+![Searching TIDAL from the terminal while a lossless track plays bit-perfect to the DAC](docs/media/search.gif)
 
 ## Why phonia
 
@@ -82,7 +82,7 @@ exists for headphones and speakers, and it says plainly that it is not bit-perfe
   Press `cs` for a larger view of the current album cover and `Esc` to return.
 - **The signal path, always visible**: what is playing, through what format, to which
   device, with the same verdict `phonia ctl status` prints —
-  `TIDAL hires 24-bit / 192 kHz → S32_LE → Fosi Audio DS2 (hw:1,0)  ✔ BIT-PERFECT`.
+   `TIDAL hires 24-bit / 192 kHz → S32_LE → Fosi Audio DS2 (hw:2,0)  ✔ BIT-PERFECT`.
 - **The terminal's own sixteen colours** by default, so it follows your palette; `NO_COLOR` is
   honoured. Or a built-in palette (`gruvbox`, `dracula`, `nord`) chosen in `theme.toml`
   ([CONFIGURATION.md](docs/CONFIGURATION.md)).
@@ -133,7 +133,7 @@ exists for headphones and speakers, and it says plainly that it is not bit-perfe
 - **A documented IPC protocol** — newline-delimited JSON over a Unix socket, versioned
   `major.minor` — so `socat` is a working client and so is anything else you write.
 
-![Home shows the current track, recently played tracks, album recommendations, favorites, and playlists](docs/media/home.gif)
+![Home shows the current track, album recommendations, and favorite albums and artists](docs/media/home.gif)
 
 ## Requirements
 

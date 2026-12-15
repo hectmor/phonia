@@ -4283,3 +4283,10 @@ Floyd–Steinberg dithering. Every take plays the 24-bit/192 kHz TIDAL version
 of Dire Straits' “Sultans of Swing.” Six show `S32_LE` and `BIT-PERFECT` on the
 Fosi Audio DS2. The album and artist demos show the `SHARED` signal path through
 a temporary silent output because the DAC was in use.
+
+## 2026-12-15 — #255: Update the recording notes for the final GIFs
+
+The replacement takes use several TIDAL tracks. The playback bar and lyrics
+demos show “Sultans of Swing” at 24-bit/192 kHz. The cover window shows
+Deathspell Omega's *Paracletus*, and the album and artist demos show
+bit-perfect output through the Fosi Audio DS2.
