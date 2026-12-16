@@ -1,7 +1,7 @@
 # Third-party licenses
 
-phonia itself is dual-licensed, `MIT OR Apache-2.0` — see [LICENSE-MIT](LICENSE-MIT)
-and [LICENSE-APACHE](LICENSE-APACHE). This file covers the third-party crates
+phonia itself is licensed under `Apache-2.0` — see [LICENSE-APACHE](LICENSE-APACHE).
+This file covers the third-party crates
 compiled into its binaries, whose licenses require their copyright notices to be
 reproduced wherever those binaries are distributed.
 
