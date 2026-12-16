@@ -4290,3 +4290,8 @@ The replacement takes use several TIDAL tracks. The playback bar and lyrics
 demos show “Sultans of Swing” at 24-bit/192 kHz. The cover window shows
 Deathspell Omega's *Paracletus*, and the album and artist demos show
 bit-perfect output through the Fosi Audio DS2.
+
+## 2026-12-15 — License phonia under Apache-2.0
+
+The project is licensed under Apache-2.0 alone, replacing the previous dual
+MIT OR Apache-2.0 choice. Third-party crates retain their own licenses and notices.
