@@ -12,7 +12,7 @@
 > Requires an active [TIDAL](https://tidal.com) subscription — hi-res needs whichever
 > tier TIDAL grants the `HI_RES_LOSSLESS` entitlement to. Not affiliated with TIDAL.
 
-![Searching TIDAL from the terminal while a 24-bit/192 kHz track plays bit-perfect to the DAC](docs/media/search.gif)
+![Searching TIDAL from the terminal while a lossless track plays bit-perfect to the DAC](docs/media/search.gif)
 
 ## Why phonia
 
@@ -70,16 +70,19 @@ exists for headphones and speakers, and it says plainly that it is not bit-perfe
 - **Shared mode** through PipeWire or PulseAudio for any output at all, labelled as not
   bit-perfect everywhere it appears.
 
-![The playback bar: 24-bit/192 kHz reaching the DAC untouched, gc jumping the queue to the track playing, and the transport keys](docs/media/playback-bar.gif)
+![The playback bar shows the current album cover and a bit-perfect 24-bit/192 kHz signal path as gc jumps to the playing track in Queue](docs/media/playback-bar.gif)
 
 **Interface**
 
 - A **TUI** with Home, Queue, Search, Library and Lyrics, vim-style keys throughout.
+  The playback bar shows the current track’s cover beside its playback information when space
+  allows. Queue uses its full panel for the track list.
 - **Album art in the terminal** through a real graphics protocol (Kitty, Sixel, iTerm2),
   with a half-block fallback, and nothing at all rather than something that looks wrong.
+  Press `cs` for a larger view of the current album cover and `Esc` to return.
 - **The signal path, always visible**: what is playing, through what format, to which
   device, with the same verdict `phonia ctl status` prints —
-  `TIDAL hires 24-bit / 192 kHz → S32_LE → Fosi Audio DS2 (hw:1,0)  ✔ BIT-PERFECT`.
+   `TIDAL hires 24-bit / 192 kHz → S32_LE → Fosi Audio DS2 (hw:2,0)  ✔ BIT-PERFECT`.
 - **The terminal's own sixteen colours** by default, so it follows your palette; `NO_COLOR` is
   honoured. Or a built-in palette (`gruvbox`, `dracula`, `nord`) chosen in `theme.toml`
   ([CONFIGURATION.md](docs/CONFIGURATION.md)).
@@ -96,6 +99,8 @@ exists for headphones and speakers, and it says plainly that it is not bit-perfe
   when what answers is not a compatible daemon.
 
 ![Opening an album from a search result, its cover drawn in the terminal](docs/media/album.gif)
+
+![Pressing cs opens a larger view of the current album cover, and Esc returns to Queue](docs/media/cover.gif)
 
 **Library**
 
@@ -128,7 +133,7 @@ exists for headphones and speakers, and it says plainly that it is not bit-perfe
 - **A documented IPC protocol** — newline-delimited JSON over a Unix socket, versioned
   `major.minor` — so `socat` is a working client and so is anything else you write.
 
-![The Home screen: continue where you left off, recently played, favorites and playlists](docs/media/home.gif)
+![Home shows the current track, album recommendations, and favorite albums and artists](docs/media/home.gif)
 
 ## Requirements
 
@@ -232,12 +237,13 @@ from the same table the keys are read from.
 | `n` / `p` | next / previous track; `<` `>` seek 10 s |
 | `+` `-` / `m` | volume / mute |
 | `s` / `r` / `O` | shuffle / repeat / autoplay |
+| `cs` | show the current album cover in a larger window, `Esc` closes it |
 | `d`, `J` `K`, `cc` | in the queue: remove, move, clear (two presses) |
 | `gc` | in the queue: go to the track playing |
 | `V` | mark a block of rows, then `d` `J` `K` in the queue or `a` `A` anywhere else; `Esc` leaves |
 | `?` / `q` | help / quit |
 
-![The help overlay, listing every key by group, scrolling with Ctrl-d](docs/media/help.gif)
+![The help overlay scrolls with Ctrl-d to show playback and Queue shortcuts, including cs and gc](docs/media/help.gif)
 
 ## Architecture
 

@@ -1,7 +1,7 @@
 //! An album, a playlist or an artist, opened to see its music.
 
-use super::keep_in_view;
 use super::{TabLabel, tabs_line};
+use super::{draw_background_image, keep_in_view};
 use crate::app::{Focus, State};
 use crate::browse::{ArtistTab, ArtistView, FolderView, Header, Phase, Stack, TrackListView, View};
 use crate::covers::{self, Covers};
@@ -13,7 +13,6 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
-use ratatui_image::Image;
 
 /// The view on top of `stack` (the one opened from a search result, or from the library).
 pub fn draw(
@@ -23,10 +22,13 @@ pub fn draw(
     covers: &Covers,
     frame: &mut Frame,
     area: Rect,
+    occluded: Option<Rect>,
 ) -> Option<usize> {
     match stack.top() {
-        Some(View::TrackList(view)) => draw_track_list(state, view, theme, covers, frame, area),
-        Some(View::Artist(view)) => draw_artist(state, view, theme, covers, frame, area),
+        Some(View::TrackList(view)) => {
+            draw_track_list(state, view, theme, covers, frame, area, occluded)
+        }
+        Some(View::Artist(view)) => draw_artist(state, view, theme, covers, frame, area, occluded),
         Some(View::Folder(view)) => draw_folder(state, view, theme, frame, area),
         None => None,
     }
@@ -39,6 +41,7 @@ fn draw_track_list(
     covers: &Covers,
     frame: &mut Frame,
     area: Rect,
+    occluded: Option<Rect>,
 ) -> Option<usize> {
     let header_lines = header_lines(view.header(), theme);
     // The cover's own space is reserved whenever one *could* show here (a picker, a cover id to
@@ -78,7 +81,7 @@ fn draw_track_list(
     if let Some((cover_area, url, cells)) = &cover_area
         && let Some(protocol) = covers.ready(url, *cells)
     {
-        frame.render_widget(Image::new(protocol), *cover_area);
+        draw_background_image(frame, protocol, *cover_area, occluded);
     }
     frame.render_widget(Paragraph::new(header_lines), header_area);
     let focused = state.focus == Focus::Main;
@@ -280,6 +283,7 @@ fn draw_artist(
     covers: &Covers,
     frame: &mut Frame,
     area: Rect,
+    occluded: Option<Rect>,
 ) -> Option<usize> {
     // Same rule as an album's or a playlist's header (see `draw_track_list`): reserved only when
     // a picture could actually show here, never on whether it has arrived yet. The tabs stay full
@@ -332,7 +336,7 @@ fn draw_artist(
     if let Some((cover_area, url, cells)) = &cover_area
         && let Some(protocol) = covers.ready(url, *cells)
     {
-        frame.render_widget(Image::new(protocol), *cover_area);
+        draw_background_image(frame, protocol, *cover_area, occluded);
     }
     frame.render_widget(Paragraph::new(header), header_area);
     if view.phase != Phase::Loading {

@@ -4220,3 +4220,73 @@ without `S32_LE` keeps the choice it had.
 the existing tests that check the tightest-fit choice on a device without `S32_LE` still pass.
 `cargo test --workspace`, clippy `-D warnings` and fmt are green. A listening test on the iFi with
 the new build is still to be done.
+
+## 2026-12-08 — #249: Move the current track’s cover to the playback bar
+
+The global playback bar places the current track’s cover to the left of its
+playback information. Queue uses its full panel for the list and Home keeps
+its Continue row. Album, artist and playlist details keep their own artwork.
+
+The bar uses seven rows when the cover fits and five rows otherwise. The
+cover’s space is reserved before the image loads and stays allocated if the
+request fails, so an asynchronous result cannot move the list. Drawing,
+cover requests and scrolling use the same screen geometry.
+
+The playback bar and the detail panel cache their encoded images separately.
+The same album can be visible in both places at different sizes, including
+while the terminal is being resized.
+
+## 2026-12-08 — #249: Enlarge the playback cover
+
+The playback cover now occupies ten rows. The expanded bar puts two blank
+rows above the playback text and displays the output verdict immediately
+below the signal path. With insufficient space for the cover, the bar uses
+the five-row layout with the verdict alongside the signal path.
+
+## 2026-12-08 — #249: Reduce the playback cover to seven rows
+
+The cover uses seven rows, with one blank row above the playback text.
+The signal path and its verdict still occupy separate lines in the expanded bar.
+
+## 2026-12-08 — #249: Set the playback cover to eight rows
+
+The cover uses eight rows. The playback text starts after one blank row.
+
+## 2026-12-08 — #249: Give playback metadata separate rows
+
+The expanded bar gives the playback state, artist, track title, and album
+title one row each. The playback state starts at the top of the cover. The album comes from the queue item matching the
+playing track's ID. An unavailable album leaves its row blank.
+
+## 2026-12-10 — #251: Give the current album cover its own window
+
+The `cs` chord opens a modal with room for a larger cover while preserving the
+current view and scroll position. The chord shares the existing `c` prefix
+with `cc` and keeps the single-key shuffle shortcut `s` immediate.
+
+The window follows the daemon's current track, including while paused. It
+uses the existing terminal graphics and cover settings with its own encoded
+image cache, so resizing the window can keep the playback-bar and detail
+images at their own sizes.
+
+## 2026-12-11 — #255: Refresh the README TUI recordings
+
+The seven existing demos now show the global playback bar with the current
+album cover. The playback-bar demo shows Queue's full track list and jumps to
+the current track with `gc`. The new cover demo opens the larger now-playing
+artwork with `cs` and closes it with `Esc`, returning to the same Queue selection.
+
+The demos were captured from the v1.5.0 release build in Ghostty on Xvfb at
+1400×760 and 10 frames per second. Ghostty's graphics protocol renders the
+album art and artist photographs. The GIFs use a full-statistics palette and
+Floyd–Steinberg dithering. Every take plays the 24-bit/192 kHz TIDAL version
+of Dire Straits' “Sultans of Swing.” Six show `S32_LE` and `BIT-PERFECT` on the
+Fosi Audio DS2. The album and artist demos show the `SHARED` signal path through
+a temporary silent output because the DAC was in use.
+
+## 2026-12-15 — #255: Update the recording notes for the final GIFs
+
+The replacement takes use several TIDAL tracks. The playback bar and lyrics
+demos show “Sultans of Swing” at 24-bit/192 kHz. The cover window shows
+Deathspell Omega's *Paracletus*, and the album and artist demos show
+bit-perfect output through the Fosi Audio DS2.
